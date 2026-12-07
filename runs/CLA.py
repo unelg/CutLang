@@ -139,6 +139,44 @@ for i, arg in enumerate(sys.argv[3::2]):
 # error messages of CLA.exe point to this file
 os.environ.setdefault('CLA_ADLFILE', os.path.abspath(arguments["inifile"]))
 
+# ---- the new notation (adl) -> the notation CutLang reads (cadl) ----------------------------
+# A file whose name ends in .adl may be written in the new notation.  scripts/adl2cadl.py converts
+# it into a temporary file, which CutLang then reads.  A line the converter does not change is
+# copied exactly, so a file that is already in the old notation comes out identical and is run as
+# it is (nothing changes for it).  Error messages still name the user's file (CLA_ADLFILE above),
+# and the converter writes "#@line N" markers wherever the line numbers of the converted file
+# would differ from those of the user's file.
+# CLA_NO_CONVERT=1 switches the conversion off.  A parallel sub-run gets a file that is already
+# converted (CLA_CONVERTED is inherited from the main run), so it is not converted again.
+if not os.environ.get('CLA_CONVERTED'):
+    os.environ['CLA_CONVERTED'] = '1'
+    if arguments["inifile"].lower().endswith(".adl") and not os.environ.get('CLA_NO_CONVERT'):
+        try:
+            sys.path.insert(0, os.path.join(WORK_PATH, "scripts"))
+            import adl2cadl
+            with open(arguments["inifile"], encoding="utf-8", newline="") as adl_f:
+                adl_source = adl_f.read()
+            cadl_source, adl_messages = adl2cadl.convert(
+                adl_source, adl2cadl.Options(quiet=True, line_markers=True))
+        except Exception as adl_error:
+            print("CLA: the conversion of " + arguments["inifile"] + " failed (" + str(adl_error)
+                  + "); it is run as it is", file=sys.stderr)
+        else:
+            if cadl_source != adl_source:
+                import tempfile
+                for adl_no, adl_kind, adl_text in adl_messages:
+                    print("%s:%d: %s: %s" % (arguments["inifile"], adl_no, adl_kind, adl_text), file=sys.stderr)
+                # the converted file keeps the name of the user's file: the names of the output
+                # files are made from it
+                conv_dir = os.path.join(tempfile.mkdtemp(prefix="CLAdir."), "conv")
+                os.makedirs(conv_dir)
+                conv_file = os.path.join(conv_dir, os.path.basename(arguments["inifile"]))
+                with open(conv_file, "w", encoding="utf-8", newline="") as cadl_f:
+                    cadl_f.write(cadl_source)
+                print("CLA: " + arguments["inifile"] + " converted to the cadl notation: " + conv_file,
+                      file=sys.stderr)
+                arguments["inifile"] = conv_file
+
 # for histoList command
 f = open(arguments["inifile"], 'r')
 Lines = f.readlines()
@@ -154,7 +192,8 @@ for linenumber, line in enumerate(Lines):
     if histoListControl == False and "histoList" not in line and line[0] != "#": # if histoListControl is not defined and is not comment line or histoList line
         newLines += line
     elif histoListControl == False and line[0] == "#": # comment lines become empty lines, so the line numbers stay the same
-        newLines += "\n"
+        # ... except the "#@line N" markers: CutLang reads them to number the lines of the user's file (as CLA.sh does)
+        newLines += line if line.startswith("#@line ") else "\n"
 
     for histo in histoLists: # histoLists for loop: fills histo definitions using counter
         if line.strip() == histo and line[0] != "#":

@@ -71,6 +71,40 @@ case $key in
       esac
       export CLA_ADLFILE
     fi
+    # ---- the new notation (adl) -> the notation CutLang reads (cadl) ------------------------
+    # A file whose name ends in .adl may be written in the new notation.  scripts/adl2cadl.py
+    # converts it into a file in $tempdir/conv, which CutLang then reads.  A line the converter
+    # does not change is copied exactly, so a file that is already in the old notation comes
+    # out identical and is run as it is (nothing changes for it).  Error messages still name the
+    # user's file (CLA_ADLFILE above), and the converter writes "#@line N" markers wherever the
+    # line numbers of the converted file would differ from those of the user's file.
+    # CLA_NO_CONVERT=1 switches the conversion off.  A parallel sub-run gets a file that is
+    # already converted (CLA_CONVERTED is inherited from the main run), so it is not converted again.
+    if [ -z "$CLA_CONVERTED" ]; then
+      export CLA_CONVERTED=1
+      case "$ADLFILE" in
+        *.adl|*.ADL)
+          if [ -n "$CLA_NO_CONVERT" ]; then
+            :
+          elif ! command -v python3 > /dev/null 2>&1; then
+            echo "CLA: python3 not found, so $ADLFILE is NOT converted (it must be in the cadl notation)" >&2
+          else
+            mkdir -p "$tempdir/conv"
+            cadlfile="$tempdir/conv/$(basename "${ADLFILE%.*}").cadl"
+            if python3 "$WORK_PATH/scripts/adl2cadl.py" "$ADLFILE" --line-markers -q -o - > "$cadlfile" 2> "$tempdir/conv/messages"; then
+              if ! cmp -s "$ADLFILE" "$cadlfile"; then
+                cat "$tempdir/conv/messages" >&2
+                echo "CLA: $ADLFILE converted to the cadl notation: $cadlfile" >&2
+                ADLFILE="$cadlfile"
+              fi
+            else
+              cat "$tempdir/conv/messages" >&2
+              echo "CLA: the conversion of $ADLFILE failed; it is run as it is" >&2
+            fi
+          fi
+          ;;
+      esac
+    fi
     pushd . > /dev/null
     cp $ADLFILE $tempdir;
     cd $tempdir;
