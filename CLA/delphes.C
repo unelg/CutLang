@@ -410,6 +410,10 @@ if (it == 0){
       jets.back().setFlavor(jet->Flavor);
       jets.back().set_isbtagged_77(  (bool)jet->BTag ); //  btag
       jets.back().set_isTautagged( (bool)jet->TauTag); // tau tag
+      // Full Jet.BTag as Attribute(0). With the PseudoContinuousBTagging module this
+      // is the ATLAS pseudo-continuous DL1r bin 1..5, which set_isbtagged_77 above
+      // truncates to a bool. Needed by nHiggsRec()/nWZhad(); survives object cuts.
+      jets.back().addAttribute( (double)jet->BTag );
 // Loop over all jet's constituents
       for(j = 0; j < jet->Particles.GetEntriesFast(); ++j) {
        object = jet->Particles.At(j);

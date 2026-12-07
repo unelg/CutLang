@@ -116,6 +116,7 @@ std::map< std::string, int> systBANK;
 %token TTBARNNLOREC OME BDT
 %token PHI ETA RAP ABSETA THETA PT PZ NBF DR DPHI DETA PTCONE ETCONE Z0 CROSS DOTP //functions
 %token NUMOF HT APLANARITY SPHERICITY MET ALL NONE LEPSF BTAGSF PDGID FLAVOR TAU32 XSLUMICORRSF//simple funcs
+%token NHIGGSREC NWZHAD //ATLAS EXOT-2021-31 hadronic boson counters
 %token RELISO DXY EDXY DZ EDZ ISBTAG ISCTAG ISTAUTAG 
 %token ISTIGHT ISMEDIUM ISLOOSE MINIISO ABSISO
 %token GENPARTIDX DECAYMODE
@@ -1149,6 +1150,30 @@ function : '{' particules '}' 'm' {    vector<myParticle*> newList;
                                        } else {
                                            int id=((ObjectNode*)it->second)->type;  //type is used in a swicth to loop over particles
                                            $$=new SFuncNode(ht,id, it->first, it->second);
+                                       }
+                         }
+        | NHIGGSREC '(' ID  ')' {
+                                       map<string,Node*>::iterator it = ObjectCuts->find($3);
+                                       if(it == ObjectCuts->end()) {
+                                           std::string message = "Object not defined: ";
+                                           message += $3;
+                                           yyerror(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,message.c_str());
+                                           YYERROR;
+                                       } else {
+                                           int id=((ObjectNode*)it->second)->type;  //type is used in a swicth to loop over particles
+                                           $$=new SFuncNode(nhiggsrec,id, it->first, it->second);
+                                       }
+                         }
+        | NWZHAD '(' ID  ')' {
+                                       map<string,Node*>::iterator it = ObjectCuts->find($3);
+                                       if(it == ObjectCuts->end()) {
+                                           std::string message = "Object not defined: ";
+                                           message += $3;
+                                           yyerror(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,message.c_str());
+                                           YYERROR;
+                                       } else {
+                                           int id=((ObjectNode*)it->second)->type;  //type is used in a swicth to loop over particles
+                                           $$=new SFuncNode(nwzhad,id, it->first, it->second);
                                        }
                          }
         | APLANARITY { $$=new SFuncNode(fAplanarity,1,"JET"); }                         

@@ -166,6 +166,8 @@ daughterY return DAUGHTERY;
 [sS][iI][zZ][eE]|"Count"|"NumOf" return NUMOF;//no arg funcs 
 [nN][bB][jJ] return NBF;
 [fF][hH][tT] return HT; // attention
+[nN][hH][iI][gG][gG][sS][rR][eE][cC] return NHIGGSREC; // ATLAS EXOT-2021-31 nHiggs
+[nN][wW][zZ][hH][aA][dD] return NWZHAD;                // ATLAS EXOT-2021-31 nWZhad
 "MET" return MET;
 "fAplanarity" return APLANARITY;
 "fSphericity" return SPHERICITY;

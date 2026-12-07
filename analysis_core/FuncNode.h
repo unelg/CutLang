@@ -38,6 +38,7 @@ private:
         myTTreaderD *ttrdrD;
         myTTreaderB *ttrdrB;
         myTTreaderI *ttrdrI;
+        myTTreaderU *ttrdrU;
 	myTTreaderC *ttrdrC;
 
         friend class HistoNode1D;

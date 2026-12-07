@@ -7,6 +7,8 @@
 //  Copyright © 2020 Gokhan Unel. All rights reserved.
 //
 #include <cmath>
+#include <algorithm>
+#include <utility>
 #include "SFuncNode.h"
 #include "ValueNode.h"
 #include "ObjectNode.hpp"
@@ -685,6 +687,302 @@ template <class V> static void writeLVs(V& coll, const std::vector<TLorentzVecto
       if (ip > (int)in.size()-1) coll.erase( coll.begin()+ip );
       else                       coll.at(ip).setTlv( in[ip] );
     }
+}
+
+
+// ---------------------------------------------------------------------------
+//  Port of the ATLAS EXOT-2021-31 hadronic-boson counters
+//    nHiggs(), nZHbb(), nWZhad()
+//  from  ttHMultiGFW2-vll4321_VLLmass/cpp/functions.h  (lines 1310, 1401, 1708)
+//
+//  UNITS: the ATLAS original works in MeV and writes every threshold as X*1.e3.
+//         Everything here is in GeV, because CutLang/Delphes jets are in GeV
+//         (CLA/delphes.C: alv.SetPtEtaPhiM(...) // all in GeV).
+//
+//  btag[] is the pseudo-continuous DL1r bin, 1..5:
+//         1 = fails 85%, 2 = 85-77%, 3 = 77-70%, 4 = 70-60%, 5 = passes 60%.
+//         So "btag >= 2" means tagged at the 85% working point.
+//         Confirmed at the ATLAS call site: helpers.py:87,89 pass
+//         jets_btagFlag_DL1r_ContinuousBin.
+//
+//  The ATLAS `nbjet` argument (nJets_OR_DL1r_85) is never read in any of the
+//  four functions, so it is not reproduced here.
+//
+//  Two known ATLAS bugs are reproduced DELIBERATELY -- see the [ATLAS BUG]
+//  comments. The goal is to match ATLAS's numbers, not to improve on them:
+//  model_0.onnx was trained on the buggy distribution.
+// ---------------------------------------------------------------------------
+
+namespace vllboson {
+
+const double kMH   = 125.0;   // GeV
+const double kMZ   =  91.12;  // GeV
+const double kEtaMax = 2.5;
+const int    kNoIdx  = 99;    // ATLAS sentinel; also a legal jet index (see below)
+
+// number of central jets, optionally requiring the 85% b-tag
+inline int nCentral(const std::vector<TLorentzVector>& jv,
+                    const std::vector<int>& btag, bool requireBTag) {
+  int n = 0;
+  for (size_t i = 0; i < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (requireBTag && btag[i] < 2) continue;
+    ++n;
+  }
+  return n;
+}
+
+inline bool isReserved(const std::vector<int>& mached, int i) {
+  return std::find(mached.begin(), mached.end(), i) != mached.end();
+}
+
+// ---------------------------------------------------------------------------
+// nZHbb(): builds the list of jets reserved by Higgs candidates.
+// Entries are (i,99) for a single-jet candidate, (i,j) for a b-b pair.
+// functions.h:1401-1570  (the entire Z branch there is commented out)
+// ---------------------------------------------------------------------------
+inline std::vector<std::pair<int,int> >
+zhbb(const std::vector<TLorentzVector>& jv, const std::vector<int>& btag) {
+
+  std::vector<std::pair<int,int> > mached;
+  std::vector<double>              mjjh;
+  std::vector<std::pair<int,int> > pairsh;
+
+  if (nCentral(jv, btag, true) < 1) return mached;
+
+  // LOOP A: single b-jet with its own mass in the Higgs window
+  for (size_t i = 0; i < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (btag[i] < 2) continue;
+    if (jv[i].M() > 100.0 && jv[i].M() < 140.0)
+      mached.push_back(std::make_pair((int)i, kNoIdx));
+  }
+
+  if (nCentral(jv, btag, true) < 2) return mached;
+
+  // LOOP B: all b-b pairs in the 90-140 GeV window.
+  // Note LOOP A's jets are NOT excluded here -- verbatim ATLAS behaviour.
+  for (size_t i = 0; i + 1 < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (btag[i] < 2) continue;
+    for (size_t j = i + 1; j < jv.size(); ++j) {
+      if (std::fabs(jv[j].Eta()) >= kEtaMax) continue;
+      if (btag[j] < 2) continue;
+      double m = (jv[i] + jv[j]).M();
+      if (m > 90.0 && m < 140.0) {
+        mjjh.push_back(m);
+        pairsh.push_back(std::make_pair((int)i, (int)j));
+      }
+    }
+  }
+
+  double res = -1.0, res2 = -1.0;
+  int    idx = kNoIdx, idx2 = kNoIdx;
+
+  if (!mjjh.empty()) {
+    // LOOP C: global argmin |mH - mjj|. res=-1 makes the first iteration always pass.
+    for (size_t i = 0; i < mjjh.size(); ++i)
+      if (std::fabs(kMH - res) > std::fabs(kMH - mjjh[i])) { res = mjjh[i]; idx = (int)i; }
+
+    int stjet = pairsh[idx].first;
+    int ndjet = pairsh[idx].second;
+    mached.push_back(pairsh[idx]);
+
+    // LOOP D: second, jet-disjoint Higgs pair.
+    // [ATLAS BUG - functions.h:1487] the test uses `res`, which LOOP C already set
+    // to the global minimum over the whole list, instead of `res2`. The strict `>`
+    // can therefore never be satisfied, idx2 stays 99, and this pair is never
+    // reserved. Reproduced verbatim: it shrinks the veto list that nWZhad sees.
+    for (size_t i = 0; i < mjjh.size(); ++i) {
+      if ((int)i == idx) continue;
+      if (stjet == pairsh[i].first  || stjet == pairsh[i].second ||
+          ndjet == pairsh[i].first  || ndjet == pairsh[i].second) continue;
+      if (std::fabs(kMH - res) > std::fabs(kMH - mjjh[i])) { res2 = mjjh[i]; idx2 = (int)i; }
+    }
+    if (idx2 != kNoIdx) mached.push_back(pairsh[idx2]);
+  }
+
+  return mached;
+}
+
+// ---------------------------------------------------------------------------
+// nHiggs()  --  functions.h:1310-1399
+// ---------------------------------------------------------------------------
+inline int nhiggs(const std::vector<TLorentzVector>& jv, const std::vector<int>& btag) {
+
+  std::vector<double>              mjj;
+  std::vector<std::pair<int,int> > pairs;
+  int countH = 0;
+
+  if (nCentral(jv, btag, true) < 1) return 0;
+
+  // LOOP A: single b-jet with mass in (100,140) GeV -- unbounded counter
+  for (size_t i = 0; i < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (btag[i] < 2) continue;
+    if (jv[i].M() > 100.0 && jv[i].M() < 140.0) ++countH;
+  }
+
+  if (nCentral(jv, btag, true) < 2) return countH;
+
+  // LOOP B: b-b pairs in (90,140) GeV
+  for (size_t i = 0; i + 1 < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (btag[i] < 2) continue;
+    for (size_t j = i + 1; j < jv.size(); ++j) {
+      if (std::fabs(jv[j].Eta()) >= kEtaMax) continue;
+      if (btag[j] < 2) continue;
+      double m = (jv[i] + jv[j]).M();
+      if (!(m > 90.0 && m < 140.0)) continue;
+      mjj.push_back(m);
+      pairs.push_back(std::make_pair((int)i, (int)j));
+    }
+  }
+
+  if (mjj.empty()) return countH;
+
+  double res = -1.0, res2 = -1.0;
+  int    idx = kNoIdx, idx2 = kNoIdx;
+
+  // LOOP C: global argmin
+  for (size_t i = 0; i < mjj.size(); ++i)
+    if (std::fabs(kMH - res) > std::fabs(kMH - mjj[i])) { res = mjj[i]; idx = (int)i; }
+  if (idx != kNoIdx) ++countH;
+
+  int stjet = pairs[idx].first;    // unconditional in ATLAS; safe because mjj is non-empty
+  int ndjet = pairs[idx].second;
+
+  // LOOP D: [ATLAS BUG - functions.h:1367] same `res`-instead-of-`res2` defect as
+  // in zhbb(). idx2 is always 99, so this ++countH is unreachable and nHiggs is
+  // capped at (LOOP A count) + 1.
+  for (size_t i = 0; i < mjj.size(); ++i) {
+    if ((int)i == idx) continue;
+    if (stjet == pairs[i].first  || stjet == pairs[i].second ||
+        ndjet == pairs[i].first  || ndjet == pairs[i].second) continue;
+    if (std::fabs(kMH - res) > std::fabs(kMH - mjj[i])) { res2 = mjj[i]; idx2 = (int)i; }
+  }
+  if (idx2 != kNoIdx) ++countH;
+
+  return countH;
+}
+
+// ---------------------------------------------------------------------------
+// nWZhad()  --  functions.h:1708-1843
+// NOTE: unlike nhiggs/zhbb this applies NO b-tag requirement -- the W/Z -> qq
+// legs are untagged jets (functions.h:1714).
+// ---------------------------------------------------------------------------
+inline int nwzhad(const std::vector<TLorentzVector>& jv, const std::vector<int>& btag) {
+
+  std::vector<double>              mjj;
+  std::vector<std::pair<int,int> > pairs;
+  int countH = 0;
+
+  // seed the veto list with everything the Higgs reconstruction claimed
+  std::vector<std::pair<int,int> > mached_pairs = zhbb(jv, btag);
+  std::vector<int> mached;
+  for (size_t i = 0; i < mached_pairs.size(); ++i) {
+    mached.push_back(mached_pairs[i].first);
+    // ATLAS pushes the literal 99 filler of a single-jet candidate into the veto
+    // list, which blacklists jet index 99. Harmless below 100 jets; kept verbatim.
+    mached.push_back(mached_pairs[i].second);
+  }
+
+  const int ncen = nCentral(jv, btag, false);
+  if (ncen < 1) return countH;
+
+  // LOOP A: unreserved single jet with its own mass in (60,110) GeV
+  for (size_t i = 0; i < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (isReserved(mached, (int)i)) continue;
+    if (jv[i].M() > 60.0 && jv[i].M() < 110.0) {
+      ++countH;
+      mached.push_back((int)i);
+      mached_pairs.push_back(std::make_pair((int)i, kNoIdx));
+    }
+  }
+
+  if (ncen < 2) return countH;
+
+  // LOOP B: unreserved jet pairs in (60,110) GeV
+  for (size_t i = 0; i + 1 < jv.size(); ++i) {
+    if (std::fabs(jv[i].Eta()) >= kEtaMax) continue;
+    if (isReserved(mached, (int)i)) continue;
+    for (size_t j = i + 1; j < jv.size(); ++j) {
+      if (std::fabs(jv[j].Eta()) >= kEtaMax) continue;
+      if (isReserved(mached, (int)j)) continue;
+      double m = (jv[i] + jv[j]).M();
+      if (m > 60.0 && m < 110.0) {
+        mjj.push_back(m);
+        pairs.push_back(std::make_pair((int)i, (int)j));
+      }
+    }
+  }
+
+  if (mjj.empty()) return countH;
+
+  // Four successive greedy picks, each closest to mZ and disjoint from all jets
+  // reserved so far. These four DO use res/res2/res3/res4 correctly in ATLAS,
+  // so all four are live -- nWZhad's di-jet part is capped at 4.
+  double res[4] = { -1.0, -1.0, -1.0, -1.0 };
+  int    idx[4] = { kNoIdx, kNoIdx, kNoIdx, kNoIdx };
+
+  for (int k = 0; k < 4; ++k) {
+    for (size_t i = 0; i < mjj.size(); ++i) {
+      // k==0 needs no exclusion: LOOP B already skipped reserved jets.
+      if (k > 0 && (isReserved(mached, pairs[i].first) ||
+                    isReserved(mached, pairs[i].second))) continue;
+      if (std::fabs(kMZ - res[k]) > std::fabs(kMZ - mjj[i])) { res[k] = mjj[i]; idx[k] = (int)i; }
+    }
+    if (idx[k] != kNoIdx) {
+      ++countH;
+      mached.push_back(pairs[idx[k]].first);
+      mached.push_back(pairs[idx[k]].second);
+      mached_pairs.push_back(pairs[idx[k]]);
+    }
+  }
+
+  return countH;
+}
+
+} // namespace vllboson
+
+// ---------------------------------------------------------------------------
+// ADL wrappers for the vllboson:: counters above (see the comments there for
+// the ATLAS source lines and the two deliberately-reproduced ATLAS bugs).
+//
+// The pseudo-continuous DL1r b-tag bin (1..5) is taken from Attribute(0), which
+// CLA/delphes.C fills with the raw Jet.BTag. dbxJet::isbtagged_77() cannot be
+// used: it is stored as a bool and collapses the bin to 0/1.
+// Jets with no attribute fall back to bin 1 (untagged), so a file produced
+// without the PseudoContinuousBTagging module yields nHiggs == 0 rather than
+// silently treating every jet as b-tagged.
+// ---------------------------------------------------------------------------
+static bool vll_collect(AnalysisObjects* ao, const string& s, float id,
+                        std::vector<TLorentzVector>& jv, std::vector<int>& bt) {
+    if ((particleType)id != jet_t) {
+        std::cerr << "nHiggsRec/nWZhad: needs a jet collection, got type " << (int)id << "\n";
+        return false;
+    }
+    const std::vector<dbxJet>& js = ao->jets.at(s);
+    jv.reserve(js.size()); bt.reserve(js.size());
+    for (UInt_t i = 0; i < js.size(); i++) {
+        jv.push_back(js.at(i).lv());
+        dbxJet& aj = const_cast<dbxJet&>(js.at(i));
+        bt.push_back(aj.nAttribute() > 0 ? (int)aj.Attribute(0) : 1);
+    }
+    return true;
+}
+
+double nhiggsrec(AnalysisObjects* ao, string s, float id){
+    std::vector<TLorentzVector> jv; std::vector<int> bt;
+    if (!vll_collect(ao, s, id, jv, bt)) return -1;
+    return (double)vllboson::nhiggs(jv, bt);
+}
+
+double nwzhad(AnalysisObjects* ao, string s, float id){
+    std::vector<TLorentzVector> jv; std::vector<int> bt;
+    if (!vll_collect(ao, s, id, jv, bt)) return -1;
+    return (double)vllboson::nwzhad(jv, bt);
 }
 
 double userfuncA(AnalysisObjects* ao, string s, int id, std::vector<TLorentzVector> (*func)(std::vector<TLorentzVector> jets, int p1) ){

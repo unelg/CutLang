@@ -343,19 +343,29 @@ void FuncNode::setTTRaddr( TTreeReader *ttr, string s) {
             cerr<<"No branches found in this ntuple!\n";
             exit(-2);
          }
+         // Search LEAVES rather than top-level branches: split collections
+         // (e.g. Delphes TClonesArray "Jet") expose "Jet.BTag" only as a sub-branch,
+         // which GetListOfBranches() never returns. Leaves carry both the full name
+         // and the type, and avoid the NULL GetLeaf() dereference below.
+         TObjArray *lleaves = at->GetListOfLeaves();
+         if (lleaves == 0 || lleaves->GetEntries() == 0) {
+            cerr<<"No leaves found in this ntuple!\n";
+            exit(-2);
+         }
          std::vector<int> distances;
-         for (int i = 0; i < lbranches->GetEntries(); ++i) {
-          TBranch *abranch = (TBranch*)lbranches->At(i);
-          int dist = levenshtein(s, abranch->GetName());
+         for (int i = 0; i < lleaves->GetEntries(); ++i) {
+          TLeaf *aleafi = (TLeaf*)lleaves->At(i);
+          int dist = levenshtein(s, aleafi->GetName());
           distances.push_back(dist);
          }
 
          int minDist = *std::min_element(distances.begin(), distances.end());
          int minIndex = std::distance(distances.begin(), std::min_element(distances.begin(), distances.end()));
-         TBranch *ab = (TBranch*)lbranches->At(minIndex);
-         std::string bc_name=ab->GetClassName();
-         std::string realstr=ab->GetName();
-         TLeaf *aleaf = ab->GetLeaf(realstr.c_str());
+         TLeaf *aleaf = (TLeaf*)lleaves->At(minIndex);
+         if (aleaf == 0) { cerr<<"ERROR: no leaf matched for "<<s<<"\n"; exit(-124); }
+         TBranch *ab = aleaf->GetBranch();
+         std::string bc_name = ab ? ab->GetClassName() : "";
+         std::string realstr = aleaf->GetName();
          std::string type_name = aleaf->GetTypeName();
          cout<< "User var:"<<s << " Ntuple var:"<<realstr<< "\t type:"<<type_name<< " \t dist:"<<minDist << " TTR addr:"<<m_ttreader<<"\n";
          if (minDist > maxTTRdist) {
@@ -369,6 +379,9 @@ void FuncNode::setTTRaddr( TTreeReader *ttr, string s) {
          } else if (type_name.find("ouble") != std::string::npos ) {
              ttrdrD = new myTTreaderD( m_ttreader, realstr);
              ttrdr=ttrdrD;
+         } else if (type_name.find("UInt") != std::string::npos ) {
+             ttrdrU= new myTTreaderU ( m_ttreader, realstr);
+             ttrdr=ttrdrU;
          } else if (type_name.find("nt") != std::string::npos ) {
              ttrdrI= new myTTreaderI ( m_ttreader, realstr);
              ttrdr=ttrdrI;

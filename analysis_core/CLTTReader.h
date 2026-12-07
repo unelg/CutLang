@@ -29,6 +29,22 @@ public:
       }
 };
 
+class myTTreaderU : public myTTreader{
+private:
+     double avalue;
+     string sin;
+public:
+      TTreeReaderArray<UInt_t> *my_reader;
+      myTTreaderU( TTreeReader *ttreader, string s) {
+           my_reader = new TTreeReaderArray<UInt_t>(*ttreader, s.c_str() );
+           sin=s;
+      }
+      double readvalue(int nix, TTreeReader *ttreader) {
+        avalue=my_reader->At(nix) ;
+        return avalue;
+      }
+};
+
 class myTTreaderI : public myTTreader{
 private:
      double avalue;
